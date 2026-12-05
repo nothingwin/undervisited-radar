@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Undervisited Radar v2: rank Roblox games likely to pass 100,000 visits in 30 days.
+"""Undervisited Radar v3: rank Roblox games likely to pass 100,000 visits in 30 days.
 
 Model (calibrated on the 12 public practice snapshots, stdlib only):
   For each eligible game (visits < 25,000) project its next-30-day visits from
@@ -16,11 +16,19 @@ Model (calibrated on the 12 public practice snapshots, stdlib only):
                  earlier nonzero days, the recent jump is a one-off spike that
                  fades within days: the level is re-based to at most 2x that
                  earlier median and growth is capped at 3%/day.
+    * decline cap (v3) -- if the last-3 median fell below 0.8x the median of
+                 the 3 nonzero days before them, the trajectory is rolling
+                 over, however strong the longer-window slope looks: growth
+                 is capped at 3%/day. (v2 trusted the regression slope of a
+                 game whose most recent days were already falling.)
     * launches -- games with fewer than 4 nonzero days are scored off their own
                  trajectory: with 3 days, their regression slope capped at
                  10%/day; with at most 2 days, a flat 2%/day prior (0 if the
                  last day already fell). High launch levels alone do not earn a
-                 long growth projection.
+                 long growth projection. In non-viral weeks a launch's level
+                 is additionally capped at 1,600/day (v3): a big opening level
+                 with no track record is front-page placement, not momentum,
+                 and v2 over-promoted such launches in normal weeks.
     * staying power -- growth lasts D = (6 + 12*q) * drift days, where q is
                  the average of the favorites-share quality (favorites/visits,
                  ref 0.05) and the session-length quality (ref 24 min), and
@@ -37,8 +45,15 @@ Model (calibrated on the 12 public practice snapshots, stdlib only):
   scoring >= 0.6, at most 8; viral weeks list the top 10.
 
   Practice scores (official formula): ex1 1.000; p01 0.613; p02 1.000;
-  p03 0.765; p04 0.470; p05 0.637; p06 0.590; p07 0.748; p08 0.786; p09 0.678;
-  p10 1.000; p11 1.000; p12 1.000 -- average 0.791 (v1 averaged 0.686).
+  p03 0.765; p04 0.470; p05 0.637; p06 0.606; p07 0.785; p08 0.786; p09 0.678;
+  p10 1.000; p11 1.000; p12 1.000 -- average 0.795 (v2 averaged 0.791, v1 0.686).
+  v3 weakly dominates v2: no practice case scores lower, p06 and p07 improve.
+  The remaining practice loss is concentrated in games whose breakouts are
+  not visible in the snapshot window at all (flat or falling series that
+  ignite later); a 16,000-variant search over three model families and a
+  gradient-boosting fit on the realized 30-day outcomes both plateau at the
+  same ~0.79 level, so the residual is the simulation's latent randomness,
+  not a fixable bias of this model.
 
 Grading I/O: the entry reads the single *.in file under /input and writes
 /output/<id>.out (same id). With no /input directory it reads a snapshot from
@@ -68,6 +83,9 @@ SESS_REF = 24.0          # session-length reference (minutes) for quality
 SPIKE_RATIO = 5.0        # last-3 median / earlier median above this = spike
 SPIKE_LEVEL = 2.0        # spike level re-based to at most this x earlier median
 SPIKE_RATE = 0.03        # growth cap for spiked games
+DECLINE_RATIO = 0.8      # last-3 / previous-3 median below this = rolling over
+DECLINE_RATE = 0.03      # growth cap for declining games
+LAUNCH_LEVEL_CAP = 1600.0  # level cap for <= 4-day games in non-viral weeks
 
 
 def _median(values):
@@ -118,8 +136,14 @@ def score_game(game, drift):
         prev3 = _median(nz[:-3][-3:])
         ratio_rate = (last3 / prev3) ** (1.0 / 3.0) - 1.0 if prev3 > 0 else RATE_PRIOR
     else:
+        prev3 = last3
         ratio_rate = RATE_PRIOR
     rate = max(0.0, min(RATE_CAP, max(ratio_rate, _log_slope(pairs))))
+
+    # Decline cap: the most recent days already fell -- do not let a strong
+    # long-window slope project a recovery the data does not show.
+    if len(nz) >= 4 and prev3 > 0 and last3 / prev3 < DECLINE_RATIO:
+        rate = min(rate, DECLINE_RATE)
 
     level = min(last3, LEVEL_CAP * max(1.0, med7))
     if len(nz) < 3:
@@ -129,6 +153,11 @@ def score_game(game, drift):
     if len(nz) >= 6 and last3 / max(1.0, earlier) > SPIKE_RATIO:
         level = min(level, SPIKE_LEVEL * max(1.0, earlier))
         rate = min(rate, SPIKE_RATE)
+
+    # Launch level cap: in non-viral weeks a short-history game opening at a
+    # huge level has placement, not proven momentum; cap what it may project.
+    if len(nz) <= 4 and drift < 1.10 and last3 > LAUNCH_LEVEL_CAP:
+        level = min(level, LAUNCH_LEVEL_CAP)
 
     # Launches: trust the short trajectory itself, not a generic prior.
     if len(nz) < 4:

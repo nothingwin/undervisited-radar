@@ -1,4 +1,4 @@
-# Undervisited Radar: dual-estimate growth projection with spike guard, launch handling and week-scaled duration — 13/13 practice cases pass, avg score 0.791
+# Undervisited Radar v3: dual-estimate growth projection with spike guard, decline cap, launch level cap and week-scaled duration — 13/13 practice cases pass, avg score 0.795
 
 Ranks the Roblox games under 25,000 visits most likely to pass 100,000 visits
 within the next 30 days. Reads one snapshot, writes a ranked shortlist.
@@ -56,5 +56,5 @@ at least 0.6, at most 8; viral weeks list the top 10.
 ## Test
 
 On the kit's 13 public examples the entry passes 13/13 (dev bar 0.4, ex1 bar
-1.0) with an average score of 0.791 (v1: 0.686), deterministically, in under
+1.0) with an average score of 0.795 (v2: 0.791, v1: 0.686), deterministically, in under
 0.01 s per case. No network, no randomness, stdlib only.
