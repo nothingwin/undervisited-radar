@@ -21,31 +21,37 @@ python3 main.py < snapshot.json
 
 ## How it ranks
 
-Each eligible game gets a projected 30-day visit total, compared with what it
-still needs to reach 100,000:
+Each eligible game (visits < 25,000) gets a projected 30-day visit total,
+compared with what it still needs to reach 100,000
+(`score = projection / (100,000 - visits)`):
 
 - **Level** — spike-robust recent level: median of the last 3 nonzero days,
   capped at 1.5x the median of the last 7 nonzero days.
 - **Growth** — the larger of two daily-growth estimates: the median ratio of
-  the last 3 nonzero days to the 3 before them, and the log-linear regression
-  slope over all nonzero days; capped at 18%/day.
+  the last 3 nonzero days to the 3 before them (cube-rooted), and the
+  log-linear regression slope over all nonzero days; floored at 0 and capped
+  at 18%/day. Taking the max of a robust ratio and a regression slope keeps
+  steady climbers that either estimator alone underrates.
 - **Spike guard** — if the last-3 median is more than 5x the median of the
-  earlier nonzero days, the jump is a one-off spike: the level is re-based to
-  at most 2x the earlier median and growth is capped at 3%/day.
+  earlier nonzero days, the jump is treated as a one-off spike: the level is
+  re-based to at most 2x the earlier median and growth is capped at 3%/day.
 - **Launches** — games with fewer than 4 nonzero days are scored off their own
   trajectory: a 3-day launch uses its regression slope capped at 10%/day; a
-  launch with at most 2 days gets a flat 2%/day prior (0 if already falling).
-- **Staying power** — growth lasts `(6 + 12q) * (1 + drift - 1)` days, where
-  `q` averages the favorites-share quality (ref 0.05) and the session-length
-  quality (ref 24 min); afterwards the daily level decays 12%/day.
+  launch with at most 2 days gets a flat 2%/day prior (0 if the last day
+  already fell).
+- **Staying power** — growth lasts `D = (6 + 12q) * drift` days, where `q`
+  averages the favorites-share quality (favorites/visits, ref 0.05) and the
+  session-length quality (ref 24 min), and `drift` is the platform drift
+  below, so viral weeks stretch growth and quiet weeks shrink it; afterwards
+  the daily level decays to 88% per day.
 - **Consistency** — the share of up-steps among the last 8 nonzero days scales
   the projection (`0.5 + 0.6 * consistency`).
 
 How many picks are listed depends on the week kind, read off the platform
-drift — the median last-7/prev-7 ratio of the established games: nothing
-broke out (drift < 0.89) lists none; quiet weeks (drift < 0.99) list the
-top 2; normal weeks (drift < 1.10) list games scoring at least 0.6, at most
-8; viral weeks list the top 10.
+drift — the median last-7/prev-7 daily-visits ratio of the established games
+(>= 25,000 visits): nothing weeks (drift < 0.89) list none; quiet weeks
+(drift < 0.99) list the top 2; normal weeks (drift < 1.10) list games scoring
+at least 0.6, at most 8; viral weeks list the top 10.
 
 ## Test
 
