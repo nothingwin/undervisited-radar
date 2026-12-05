@@ -1,60 +1,41 @@
-# Undervisited Radar v3: dual-estimate growth projection with spike guard, decline cap, launch level cap and week-scaled duration — 13/13 practice cases pass, avg score 0.795
+# Undervisited Radar v3 — dual growth estimates, spike guard, decline cap, launch level cap, week-scaled duration · 13/13 practice cases · average 0.795
 
-Ranks the Roblox games under 25,000 visits most likely to pass 100,000 visits
-within the next 30 days. Reads one snapshot, writes a ranked shortlist.
+Undervisited Radar ranks Roblox games that are still under 25,000 visits by how likely they are to pass 100,000 visits within the next 30 days. It reads one snapshot of games and writes back a single ranked shortlist of the most promising ids, best first. The program is deterministic, uses only the Python standard library, and needs no network access and no randomness.
 
 ## Run
 
-Graded mode (as the grader runs it): the snapshot is the single `*.in` file
-under `/input`; the answer is written to `/output/<id>.out`.
+Graded mode: place a snapshot file whose name ends in `.in` inside `/input`, then run:
 
-```sh
+```
 python3 main.py
 ```
 
-Local dev: with no `/input` directory, it reads a snapshot JSON from stdin and
-writes `{"ranked": [...]}` to stdout:
+The answer is written as JSON to `/output/<id>.out`, where `<id>` is the input file's name with the `.in` suffix removed (the `/output` directory is created when needed). The answer object has a single key, `ranked`, holding the chosen game ids.
 
-```sh
+Local development: with no `/input` directory present, the snapshot JSON is read from standard input and the same answer object is written to standard output:
+
+```
 python3 main.py < snapshot.json
 ```
 
 ## How it ranks
 
-Each eligible game (visits < 25,000) gets a projected 30-day visit total,
-compared with what it still needs to reach 100,000
-(`score = projection / (100,000 - visits)`):
+Each game's daily visit history is padded on the left with zeros to a full fourteen-day window, and the nonzero days of that window drive the model. The current daily level is the median of the last three nonzero days, capped at one and a half times the median of the last seven nonzero days; a game with fewer than three nonzero days uses its latest nonzero day instead.
 
-- **Level** — spike-robust recent level: median of the last 3 nonzero days,
-  capped at 1.5x the median of the last 7 nonzero days.
-- **Growth** — the larger of two daily-growth estimates: the median ratio of
-  the last 3 nonzero days to the 3 before them (cube-rooted), and the
-  log-linear regression slope over all nonzero days; floored at 0 and capped
-  at 18%/day. Taking the max of a robust ratio and a regression slope keeps
-  steady climbers that either estimator alone underrates.
-- **Spike guard** — if the last-3 median is more than 5x the median of the
-  earlier nonzero days, the jump is treated as a one-off spike: the level is
-  re-based to at most 2x the earlier median and growth is capped at 3%/day.
-- **Launches** — games with fewer than 4 nonzero days are scored off their own
-  trajectory: a 3-day launch uses its regression slope capped at 10%/day; a
-  launch with at most 2 days gets a flat 2%/day prior (0 if the last day
-  already fell).
-- **Staying power** — growth lasts `D = (6 + 12q) * drift` days, where `q`
-  averages the favorites-share quality (favorites/visits, ref 0.05) and the
-  session-length quality (ref 24 min), and `drift` is the platform drift
-  below, so viral weeks stretch growth and quiet weeks shrink it; afterwards
-  the daily level decays to 88% per day.
-- **Consistency** — the share of up-steps among the last 8 nonzero days scales
-  the projection (`0.5 + 0.6 * consistency`).
+Growth is estimated twice and the larger estimate wins. One estimate compares the median of the last three nonzero days against the median of the three nonzero days before them and turns that change into a daily rate with a cube root. The other is the least-squares slope of log daily visits against day index across the whole window. The winning rate is floored at zero and capped at 0.18 per day for established games.
 
-How many picks are listed depends on the week kind, read off the platform
-drift — the median last-7/prev-7 daily-visits ratio of the established games
-(>= 25,000 visits): nothing weeks (drift < 0.89) list none; quiet weeks
-(drift < 0.99) list the top 2; normal weeks (drift < 1.10) list games scoring
-at least 0.6, at most 8; viral weeks list the top 10.
+Two guards restrain the projection. The spike guard fires when the last three days exceed five times the earlier median: the level is re-based to at most twice that earlier median and growth is capped at 0.03 per day. The decline cap fires when the last three days fall below 0.8 of the three days before them, likewise capping growth at 0.03 so a long-window slope cannot project a recovery the recent days contradict.
+
+Launch games — at most four nonzero days — get extra care. A level above 1,600 visits per day is capped at 1,600 whenever the platform drift is below 1.10, because a big opening in a non-viral week is front-page placement rather than proven momentum. With at most two nonzero days the growth rate is a 0.02 prior (zero if a two-day game already fell on day two); with exactly three nonzero days it is the regression slope floored at zero and capped at 0.10 per day.
+
+Quality blends the favorites share of visits (against a 0.05 reference) with the average session length (against 24 minutes), each term capped at one. The growth phase lasts (6 + 12 × quality) days scaled by the platform drift — the median, over established games, of last-week mean daily visits divided by the previous week's — after which the daily level decays by 0.88 per day out to day 30. Consistency is the share of rising adjacent pairs among the last eight nonzero days. The final score is:
+
+```
+score = projection / (100,000 − visits)
+```
+
+multiplied by (0.5 + 0.6 × consistency), where the projection is the summed daily level over the 30-day horizon. The drift also shapes the shortlist: below 0.89 the week is a "nothing" week and the list is empty; below 0.99 it is "quiet" (no gate, at most 2 picks); below 1.10 it is "normal" (score gate 0.6, at most 8 picks); otherwise it is "viral" (no gate, at most 10 picks). Games are ordered by score descending, ties broken by ascending game id.
 
 ## Test
 
-On the kit's 13 public examples the entry passes 13/13 (dev bar 0.4, ex1 bar
-1.0) with an average score of 0.795 (v2: 0.791, v1: 0.686), deterministically, in under
-0.01 s per case. No network, no randomness, stdlib only.
+On the kit's 13 public examples the entry passes 13/13 (dev bar 0.4, ex1 bar 1.0) with an average score of 0.795 (v2: 0.791, v1: 0.686), deterministically, in under 0.01 s per case; no network, no randomness, stdlib only.
