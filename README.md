@@ -1,41 +1,54 @@
-# Undervisited Radar v3 — dual growth estimates, spike guard, decline cap, launch level cap, week-scaled duration · 13/13 practice cases · average 0.795
+# Undervisited Radar v3 — dual growth estimates, spike guard, decline cap, launch level cap, week-scaled duration — 13/13 practice cases, average 0.795
 
-Undervisited Radar ranks Roblox games that are still under 25,000 visits by how likely they are to pass 100,000 visits within the next 30 days. It reads one snapshot of games and writes back a single ranked shortlist of the most promising ids, best first. The program is deterministic, uses only the Python standard library, and needs no network access and no randomness.
+Undervisited Radar ranks Roblox games that are still under 25,000 visits by how likely they are to pass 100,000 visits within the next 30 days. It reads one snapshot of games and writes back a single ranked shortlist of game ids, best first — no network, no randomness, standard library only, fully deterministic.
 
 ## Run
 
-Graded mode: place a snapshot file whose name ends in `.in` inside `/input`, then run:
+Graded mode: place a snapshot file ending in `.in` in `/input`. The program reads it and writes its answer as JSON to `/output/<id>.out`, where `<id>` is the input file's name without the `.in` suffix (creating `/output` if needed):
 
 ```
 python3 main.py
 ```
 
-The answer is written as JSON to `/output/<id>.out`, where `<id>` is the input file's name with the `.in` suffix removed (the `/output` directory is created when needed). The answer object has a single key, `ranked`, holding the chosen game ids.
-
-Local development: with no `/input` directory present, the snapshot JSON is read from standard input and the same answer object is written to standard output:
+Local development: with no `/input` directory, the program reads the snapshot JSON from stdin and writes the same `{"ranked": [...]}` answer object to stdout:
 
 ```
 python3 main.py < snapshot.json
 ```
 
+Either way, a failure anywhere produces an empty ranked list at the same destination instead of a crash.
+
 ## How it ranks
 
-Each game's daily visit history is padded on the left with zeros to a full fourteen-day window, and the nonzero days of that window drive the model. The current daily level is the median of the last three nonzero days, capped at one and a half times the median of the last seven nonzero days; a game with fewer than three nonzero days uses its latest nonzero day instead.
+Each game's daily history is padded on the left with zeros to a full 14-day window, and only the nonzero days drive the per-game maths. A game is eligible when it has fewer than 25,000 visits, and the visits it still needs are `100,000 − visits`.
 
-Growth is estimated twice and the larger estimate wins. One estimate compares the median of the last three nonzero days against the median of the three nonzero days before them and turns that change into a daily rate with a cube root. The other is the least-squares slope of log daily visits against day index across the whole window. The winning rate is floored at zero and capped at 0.18 per day for established games.
+For every eligible game the model builds:
 
-Two guards restrain the projection. The spike guard fires when the last three days exceed five times the earlier median: the level is re-based to at most twice that earlier median and growth is capped at 0.03 per day. The decline cap fires when the last three days fall below 0.8 of the three days before them, likewise capping growth at 0.03 so a long-window slope cannot project a recovery the recent days contradict.
+- **Level** — the median of the last 3 nonzero days, capped at 1.5× the median of the last 7 nonzero days; with fewer than 3 nonzero days, simply the last nonzero day.
+- **Growth** — two estimates combined by taking their maximum: a ratio estimate (cube root of last-3 median over the preceding-3 median, minus 1) and a regression estimate (least-squares slope of log daily visits against day index). The result is floored at 0 and capped per day.
+- **Spike guard** — when the last 3 days exceed 5× the earlier baseline, the level is re-based to at most 2× that baseline and growth is capped at 0.03 per day: a burst is not a trend.
+- **Decline cap** — when the last 3 days have already fallen below 0.8× the preceding 3, growth is likewise capped at 0.03 per day, so a strong long-window slope cannot project a recovery out of a falling series.
+- **Launch handling** — games with very few nonzero days use a small prior growth rate (zero when a two-day game is already fading), or, with exactly three nonzero days, their regression slope under a lower cap. On top of that, the launch level cap trims the level of a young game (at most 4 nonzero days) with a very large opening level whenever the week is not viral — front-page placement is not proven momentum.
+- **Quality and duration** — a quality score averages two capped terms: favourites as a share of visits (reference 0.05) and average session length (reference 24 minutes). The projection grows for a duration of `(6 + 12 × quality)` days, scaled by the platform drift, then decays by 0.88 per day for the rest of the 30-day horizon.
+- **Consistency** — the share of rising adjacent pairs among the last 8 nonzero days, feeding a multiplier of `0.5 + 0.6 × consistency`.
 
-Launch games — at most four nonzero days — get extra care. A level above 1,600 visits per day is capped at 1,600 whenever the platform drift is below 1.10, because a big opening in a non-viral week is front-page placement rather than proven momentum. With at most two nonzero days the growth rate is a 0.02 prior (zero if a two-day game already fell on day two); with exactly three nonzero days it is the regression slope floored at zero and capped at 0.10 per day.
-
-Quality blends the favorites share of visits (against a 0.05 reference) with the average session length (against 24 minutes), each term capped at one. The growth phase lasts (6 + 12 × quality) days scaled by the platform drift — the median, over established games, of last-week mean daily visits divided by the previous week's — after which the daily level decays by 0.88 per day out to day 30. Consistency is the share of rising adjacent pairs among the last eight nonzero days. The final score is:
+The score formula is:
 
 ```
 score = projection / (100,000 − visits)
 ```
 
-multiplied by (0.5 + 0.6 × consistency), where the projection is the summed daily level over the 30-day horizon. The drift also shapes the shortlist: below 0.89 the week is a "nothing" week and the list is empty; below 0.99 it is "quiet" (no gate, at most 2 picks); below 1.10 it is "normal" (score gate 0.6, at most 8 picks); otherwise it is "viral" (no gate, at most 10 picks). Games are ordered by score descending, ties broken by ascending game id.
+with the consistency multiplier applied on top, where the projection is the sum of the daily levels over the next 30 days under the growth-then-decay path above.
+
+Established games (25,000 visits or more) set the **platform drift**: the median, over those games, of the last-7-days mean divided by the previous-7-days mean of the padded window (1.0 when no game provides a ratio). The drift scales every duration and decides the week kind. Week kinds at a glance:
+
+- **Nothing** — drift below 0.89: the shortlist is empty, however strong any single game looks.
+- **Quiet** — drift below 0.99: at most 2 picks, no score gate.
+- **Normal** — drift below 1.10: picks must clear the 0.6 score gate, at most 8 of them.
+- **Viral** — drift at or above 1.10: at most 10 picks, no score gate. Only in a viral week does the launch level cap switch off, because a huge opening level can then be genuine momentum.
+
+Picks are ordered by score descending, ties broken by game id ascending.
 
 ## Test
 
-On the kit's 13 public examples the entry passes 13/13 (dev bar 0.4, ex1 bar 1.0) with an average score of 0.795 (v2: 0.791, v1: 0.686), deterministically, in under 0.01 s per case; no network, no randomness, stdlib only.
+On the kit's 13 public examples the entry passes 13/13 (dev bar 0.4, ex1 bar 1.0) with an average score of 0.795 (v2: 0.791, v1: 0.686), deterministically, in under 0.01 s per case. No network, no randomness, stdlib only.
